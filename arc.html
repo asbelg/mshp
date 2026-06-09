@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Ретро Арканоид</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #0b0b10;
+            color: #00ffcc;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            text-align: center;
+            padding: 10px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 14px;
+            font-weight: bold;
+            text-shadow: 0 0 5px #00ffcc;
+        }
+
+        canvas {
+            background-color: #12121a;
+            border: 2px solid #00ffcc;
+            border-radius: 8px;
+            box-shadow: 0 0 15px rgba(0, 255, 204, 0.2);
+            display: block;
+            width: 100%;
+            max-width: 380px;
+            aspect-ratio: 3 / 4; /* Пропорции игрового поля */
+        }
+
+        .instructions {
+            margin-top: 10px;
+            font-size: 11px;
+            color: #666;
+        }
+
+        /* Экран Game Over / Старт */
+        #overlay {
+            position: absolute;
+            top: 50px;
+            left: 10px;
+            right: 10px;
+            bottom: 40px;
+            background: rgba(11, 11, 16, 0.9);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border-radius: 8px;
+            z-index: 10;
+        }
+
+        .btn {
+            background: #00ffcc;
+            color: #000;
+            border: none;
+            padding: 12px 24px;
+            font-size: 16px;
+            font-weight: bold;
+            font-family: inherit;
+            cursor: pointer;
+            border-radius: 4px;
+            margin-top: 15px;
+            box-shadow: 0 0 10px #00ffcc;
+        }
+        
+        .btn:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="header">
+        <div>ОЧКИ: <span id="score">0</span></div>
+        <div>РЕКОРД: <span id="highscore">0</span></div>
+    </div>
+
+    <canvas id="gameCanvas" width="360" height="480"></canvas>
+
+    <div id="overlay">
+        <h2 id="overlay-title">РЕТРО АРКАНОИД</h2>
+        <p id="overlay-desc">Управляйте платформой движением пальца</p>
+        <button class="btn" id="start-btn" onclick="startGame()">ИГРАТЬ</button>
+    </div>
+
+    <div class="instructions">Водите пальцем внизу экрана, чтобы двигать платформу</div>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    
+    const scoreEl = document.getElementById("score");
+    const highscoreEl = document.getElementById("highscore");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlay-title");
+    const overlayDesc = document.getElementById("overlay-desc");
+
+    // Состояние игры
+    let score = 0;
+    let highscore = localStorage.getItem("ark_highscore") || 0;
+    highscoreEl.innerText = highscore;
+    let isPlaying = false;
+
+    // Параметры ракетки
+    const paddleHeight = 12;
+    const paddleWidth = 75;
+    let paddleX = (canvas.width - paddleWidth) / 2;
+
+    // Параметры мяча
+    let ballRadius = 6;
+    let x, y, dx, dy;
+
+    // Параметры кирпичей
+    const brickRowCount = 5;
+    const brickColumnCount = 5;
+    const brickWidth = 60;
+    const brickHeight = 15;
+    const brickPadding = 6;
+    const brickOffsetTop = 40;
+    const brickOffsetLeft = 18;
+    let bricks = [];
+
+    // Инициализация сетки кирпичей
+    function initBricks() {
+        for (let c = 0; c < brickColumnCount; c++) {
+            bricks[c] = [];
+            for (let r = 0; r < brickRowCount; r++) {
+                bricks[c][r] = { x: 0, y: 0, status: 1 };
+            }
+        }
+    }
+
+    // Старт новой игры
+    function startGame() {
+        score = 0;
+        scoreEl.innerText = score;
+        initBricks();
+        
+        // Начальная позиция мяча и скорость
+        x = canvas.width / 2;
+        y = canvas.height - 30;
+        dx = 3 * (Math.random() > 0.5 ? 1 : -1); // Случайное направление влево/вправо
+        dy = -4; // Движение вверх
+        paddleX = (canvas.width - paddleWidth) / 2;
+        
+        isPlaying = true;
+        overlay.style.display = "none";
+        draw();
+    }
+
+    // Обработка движения (Touch для мобильных и Mouse для ПК)
+    function movePaddle(e) {
+        let clientX;
+        if (e.touches) {
+            clientX = e.touches[0].clientX;
+        } else {
+            clientX = e.clientX;
+        }
+        
+        const rect = canvas.getBoundingClientRect();
+        const relativeX = clientX - rect.left;
+        
+        // Переводим координаты с учетом масштабирования canvas под экран
+        const scaleX = canvas.width / rect.width;
+        const targetX = relativeX * scaleX - paddleWidth / 2;
+
+        if (targetX >= 0 && targetX <= canvas.width - paddleWidth) {
+            paddleX = targetX;
+        }
+    }
+
+    window.addEventListener("mousemove", movePaddle);
+    window.addEventListener("touchmove", movePaddle, { passive: false });
+
+    // Детекция столкновений мяча с кирпичами
+    function collisionDetection() {
+        for (let c = 0; c < brickColumnCount; c++) {
+            for (let r = 0; r < brickRowCount; r++) {
+                let b = bricks[c][r];
+                if (b.status === 1) {
+                    if (x > b.x && x < b.x + brickWidth && y > b.y && y < b.y + brickHeight) {
+                        dy = -dy;
+                        b.status = 0;
+                        score++;
+                        scoreEl.innerText = score;
+                        
+                        // Проверка на победу
+                        if (score === brickRowCount * brickColumnCount) {
+                            endGame(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    function endGame(isWin) {
+        isPlaying = false;
+        if (score > highscore) {
+            highscore = score;
+            localStorage.setItem("ark_highscore", highscore);
+            highscoreEl.innerText = highscore;
+        }
+
+        overlayTitle.innerText = isWin ? "ПОБЕДА!" : "ИГРА ОКОНЧЕНА";
+        overlayDesc.innerText = `Вы набрали очков: ${score}`;
+        overlay.style.display = "flex";
+    }
+
+    // Отрисовка элементов
+    function drawBall() {
+        ctx.beginPath();
+        ctx.arc(x, y, ballRadius, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.closePath();
+    }
+
+    function drawPaddle() {
+        ctx.beginPath();
+        ctx.rect(paddleX, canvas.height - paddleHeight - 10, paddleWidth, paddleHeight);
+        ctx.fillStyle = "#00ffcc";
+        ctx.fill();
+        ctx.closePath();
+    }
+
+    function drawBricks() {
+        // Массив цветов для уровней кирпичей (ретро-стиль)
+        const colors = ["#ff0055", "#ffcc00", "#ff00cc", "#00ff66", "#00ccff"];
+        for (let c = 0; c < brickColumnCount; c++) {
+            for (let r = 0; r < brickRowCount; r++) {
+                if (bricks[c][r].status === 1) {
+                    let brickX = (c * (brickWidth + brickPadding)) + brickOffsetLeft;
+                    let brickY = (r * (brickHeight + brickPadding)) + brickOffsetTop;
+                    bricks[c][r].x = brickX;
+                    bricks[c][r].y = brickY;
+                    ctx.beginPath();
+                    ctx.rect(brickX, brickY, brickWidth, brickHeight);
+                    ctx.fillStyle = colors[r] || "#00ffcc";
+                    ctx.fill();
+                    ctx.closePath();
+                }
+            }
+        }
+    }
+
+    // Главный игровой цикл
+    function draw() {
+        if (!isPlaying) return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawBricks();
+        drawBall();
+        drawPaddle();
+        collisionDetection();
+
+        // Отскок от левой и правой стен
+        if (x + dx > canvas.width - ballRadius || x + dx < ballRadius) {
+            dx = -dx;
+        }
+        // Отскок от верхней стены
+        if (y + dy < ballRadius) {
+            dy = -dy;
+        } 
+        // Логика падения вниз
+        else if (y + dy > canvas.height - ballRadius - 10 - paddleHeight) {
+            // Если мяч попадает на платформу
+            if (x > paddleX && x < paddleX + paddleWidth) {
+                // Рассчитываем угол отскока в зависимости от того, куда ударился мяч
+                let hitPos = (x - (paddleX + paddleWidth / 2)) / (paddleWidth / 2);
+                dx = hitPos * 5;
+                dy = -dy;
+            } else if (y + dy > canvas.height - ballRadius) {
+                endGame(false);
+                return;
+            }
+        }
+
+        x += dx;
+        y += dy;
+
+        requestAnimationFrame(draw);
+    }
+</script>
+</body>
+</html>
