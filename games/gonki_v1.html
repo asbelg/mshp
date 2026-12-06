@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Retro 2D Racer - Турбо-версия</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; touch-action: manipulation; }
+        body {
+            background: #121216; color: #fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            min-height: 100vh; overflow: hidden;
+        }
+        .game-container {
+            position: relative; box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+            border-radius: 12px; overflow: hidden; background: #222; border: 3px solid #333;
+        }
+        canvas { display: block; background: #333; cursor: pointer; }
+        .ui-panel {
+            display: flex; justify-content: space-between; align-items: center; width: 420px; padding: 10px 15px;
+            background: #1a1a20; font-size: 15px; font-weight: bold; border-top: 2px solid #333;
+        }
+        .ui-panel span { color: #00ffcc; }
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.88); display: flex; flex-direction: column;
+            align-items: center; justify-content: center; text-align: center; padding: 20px; z-index: 10;
+        }
+        .overlay h1 { font-size: 32px; margin-bottom: 10px; color: #ff5555; text-transform: uppercase; text-shadow: 0 0 10px rgba(255,85,85,0.5); }
+        .overlay p { font-size: 15px; margin-bottom: 20px; color: #ccc; line-height: 1.5; }
+        .btn {
+            background: #00ffcc; color: #121216; border: none; padding: 12px 25px;
+            font-size: 16px; font-weight: bold; border-radius: 30px; cursor: pointer;
+            box-shadow: 0 4px 15px rgba(0,255,204,0.4); text-transform: uppercase; margin: 5px;
+            transition: all 0.2s;
+        }
+        .btn:hover { background: #00cca3; transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,255,204,0.6); }
+        .btn-difficulty { background: #333; color: #fff; border: 2px solid #555; font-size: 14px; padding: 8px 18px; }
+        .btn-difficulty.active { background: #00ffcc; color: #121216; border-color: #00ffcc; }
+        .difficulty-selector { display: flex; gap: 8px; margin-bottom: 15px; }
+        .hidden { display: none !important; }
+        .controls-hint { margin-top: 15px; font-size: 13px; color: #888; }
+        .mobile-pause-btn {
+            position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.6); border: 2px solid #00ffcc;
+            color: #00ffcc; font-size: 18px; padding: 5px 12px; border-radius: 8px; cursor: pointer; z-index: 5;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <button id="pauseBtnTop" class="mobile-pause-btn">⏸</button>
+        <canvas id="gameCanvas" width="420" height="640"></canvas>
+        <div class="ui-panel">
+            <div>Счет: <span id="scoreDisplay">0</span></div>
+            <div>Жизни: <span id="livesDisplay">❤️ ❤️ ❤️</span></div>
+            <div>Рекорд: <span id="highScoreDisplay">0</span></div>
+        </div>
+
+        <div id="startScreen" class="overlay">
+            <h1>Turbo 2D Racer</h1>
+            <p>ПК: <b>←</b> <b>→</b> / <b>A D</b><br>Телефон / Сенсор: Тап по половине экрана.<br>Собирайте монеты 🪙 и нитро ⚡!</p>
+            
+            <div style="font-size: 14px; color: #aaa; margin-bottom: 5px;">Выберите сложность:</div>
+            <div class="difficulty-selector">
+                <button class="btn btn-difficulty active" data-diff="easy">Легкий</button>
+                <button class="btn btn-difficulty" data-diff="normal">Нормальный</button>
+                <button class="btn btn-difficulty" data-diff="hard">Хардкор</button>
+            </div>
+
+            <button id="startBtn" class="btn">Начать гонку</button>
+            <div class="controls-hint">ПРОБЕЛ / Кнопка ⏸ — Пауза</div>
+        </div>
+
+        <div id="gameOverScreen" class="overlay hidden">
+            <h1>Авария!</h1>
+            <p>Результат: <span id="finalScore" style="color: #00ffcc; font-weight: bold;">0</span></p>
+            <button id="restartBtn" class="btn">Играть снова</button>
+        </div>
+
+        <div id="pauseScreen" class="overlay hidden">
+            <h1>Пауза</h1>
+            <button id="resumeBtn" class="btn">Продолжить</button>
+        </div>
+    </div>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const livesDisplay = document.getElementById('livesDisplay');
+        const highScoreDisplay = document.getElementById('highScoreDisplay');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const pauseScreen = document.getElementById('pauseScreen');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+        const resumeBtn = document.getElementById('resumeBtn');
+        const pauseBtnTop = document.getElementById('pauseBtnTop');
+        const finalScore = document.getElementById('finalScore');
+        const diffButtons = document.querySelectorAll('.btn-difficulty');
+
+        let gameState = 'START';
+        let score = 0;
+        let highScore = localStorage.getItem('turbo_racer_highscore') || 0;
+        highScoreDisplay.textContent = highScore;
+
+        let currentDifficulty = 'easy';
+        let settings = {
+            easy: { lives: 3, baseSpeed: 6.5, trafficDensity: 95, enemySpeedMod: 2.0 },
+            normal: { lives: 2, baseSpeed: 8.5, trafficDensity: 75, enemySpeedMod: 2.8 },
+            hard: { lives: 1, baseSpeed: 10.5, trafficDensity: 55, enemySpeedMod: 3.8 }
+        };
+
+        let lives = 3;
+        let gameSpeed = 6.5;
+        let roadOffset = 0;
+
+        const road = { left: 60, right: 360, width: 300, lanes: 3 };
+        const player = { x: 210 - 20, y: 520, width: 40, height: 75, speed: 8.5, color: '#ff3366', shieldTimer: 0 };
+
+        let enemies = [];
+        let items = [];
+        let enemySpawnTimer = 0;
+        let itemSpawnTimer = 0;
+        const keys = { left: false, right: false };
+        let touchLeft = false;
+        let touchRight = false;
+
+        diffButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                diffButtons.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentDifficulty = btn.getAttribute('data-diff');
+            });
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+            if (e.code === 'Space') {
+                e.preventDefault();
+                togglePause();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+        });
+
+        canvas.addEventListener('pointerdown', (e) => {
+            if (gameState !== 'PLAYING') return;
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            if (x < canvas.width / 2) {
+                touchLeft = true;
+                touchRight = false;
+            } else {
+                touchRight = true;
+                touchLeft = false;
+            }
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (gameState !== 'PLAYING') return;
+            if (e.pointerType === 'touch' || e.buttons > 0) {
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                if (x < canvas.width / 2) {
+                    touchLeft = true;
+                    touchRight = false;
+                } else {
+                    touchRight = true;
+                    touchLeft = false;
+                }
+            }
+        });
+
+        canvas.addEventListener('pointerup', () => {
+            touchLeft = false;
+            touchRight = false;
+        });
+
+        canvas.addEventListener('pointercancel', () => {
+            touchLeft = false;
+            touchRight = false;
+        });
+
+        canvas.addEventListener('pointerleave', () => {
+            touchLeft = false;
+            touchRight = false;
+        });
+
+        pauseBtnTop.addEventListener('click', togglePause);
+
+        function togglePause() {
+            if (gameState === 'PLAYING') pauseGame();
+            else if (gameState === 'PAUSED') resumeGame();
+        }
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+        resumeBtn.addEventListener('click', resumeGame);
+
+        function startGame() {
+            const cfg = settings[currentDifficulty];
+            lives = cfg.lives;
+            gameSpeed = cfg.baseSpeed;
+            score = 0;
+            enemies = [];
+            items = [];
+            enemySpawnTimer = 0;
+            itemSpawnTimer = 0;
+            player.x = 210 - player.width / 2;
+            player.shieldTimer = 0;
+            touchLeft = false;
+            touchRight = false;
+            updateUI();
+
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            pauseScreen.classList.add('hidden');
+            gameState = 'PLAYING';
+        }
+
+        function pauseGame() {
+            gameState = 'PAUSED';
+            pauseScreen.classList.remove('hidden');
+        }
+
+        function resumeGame() {
+            pauseScreen.classList.add('hidden');
+            gameState = 'PLAYING';
+        }
+
+        function updateUI() {
+            scoreDisplay.textContent = Math.floor(score);
+            let hearts = '';
+            for (let i = 0; i < lives; i++) hearts += '❤️ ';
+            livesDisplay.textContent = hearts.trim() || '💔';
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            finalScore.textContent = Math.floor(score);
+            if (score > highScore) {
+                highScore = Math.floor(score);
+                localStorage.setItem('advanced_racer_highscore', highScore);
+                highScoreDisplay.textContent = highScore;
+            }
+            gameOverScreen.classList.remove('hidden');
+        }
+        function spawnEnemy() {
+            const cfg = settings[currentDifficulty];
+            const laneWidth = road.width / road.lanes;
+            const lane = Math.floor(Math.random() * road.lanes);
+            const enemyX = road.left + lane * laneWidth + (laneWidth - 40) / 2;
+            const isTruck = Math.random() < 0.25;
+            const colors = ['#00ccff', '#ffcc00', '#9933ff', '#33cc33', '#ff6600'];
+            const color = colors[Math.floor(Math.random() * colors.length)];
+
+            enemies.push({
+                x: enemyX, y: -100,
+                width: isTruck ? 44 : 38,
+                height: isTruck ? 110 : 70,
+                isTruck: isTruck,
+                speed: cfg.enemySpeedMod + Math.random() * 1.5,
+                color: isTruck ? '#777788' : color
+            });
+        }
+
+        function spawnItem() {
+            const laneWidth = road.width / road.lanes;
+            const lane = Math.floor(Math.random() * road.lanes);
+            const itemX = road.left + lane * laneWidth + (laneWidth - 28) / 2;
+            const isNitro = Math.random() < 0.3;
+
+            items.push({
+                x: itemX, y: -50, width: 28, height: 28,
+                type: isNitro ? 'nitro' : 'coin'
+            });
+        }
+
+        function drawCar(x, y, width, height, color, isPlayer = false, isTruck = false) {
+            ctx.save();
+            ctx.fillStyle = color;
+            if (isPlayer && player.shieldTimer > 0) {
+                ctx.shadowColor = '#00ffff';
+                ctx.shadowBlur = 15;
+            }
+            ctx.beginPath();
+            ctx.roundRect(x, y, width, height, isTruck ? 6 : 8);
+            ctx.fill();
+
+            ctx.fillStyle = '#111';
+            if (isTruck) {
+                ctx.fillRect(x + 4, y + 10, width - 8, 20);
+            } else {
+                ctx.fillRect(x + 4, y + 14, width - 8, 14);
+                ctx.fillRect(x + 4, y + height - 22, width - 8, 8);
+            }
+
+            ctx.fillStyle = '#000';
+            if (isTruck) {
+                ctx.fillRect(x - 5, y + 15, 6, 20);
+                ctx.fillRect(x + width - 1, y + 15, 6, 20);
+                ctx.fillRect(x - 5, y + height - 30, 6, 20);
+                ctx.fillRect(x + width - 1, y + height - 30, 6, 20);
+            } else {
+                ctx.fillRect(x - 4, y + 10, 5, 15);
+                ctx.fillRect(x + width - 1, y + 10, 5, 15);
+                ctx.fillRect(x - 4, y + height - 22, 5, 15);
+                ctx.fillRect(x + width - 1, y + height - 22, 5, 15);
+            }
+
+            if (isPlayer) {
+                ctx.fillStyle = '#ffff66';
+                ctx.fillRect(x + 4, y, 6, 4);
+                ctx.fillRect(x + width - 10, y, 6, 4);
+            } else if (!isTruck) {
+                ctx.fillStyle = '#ff3333';
+                ctx.fillRect(x + 4, y + height - 4, 6, 4);
+                ctx.fillRect(x + width - 10, y + height - 4, 6, 4);
+            }
+            ctx.restore();
+        }
+        function update() {
+            if (gameState !== 'PLAYING') return;
+            const cfg = settings[currentDifficulty];
+
+            score += 0.12;
+            updateUI();
+            
+            let speedBonus = player.shieldTimer > 0 ? 3 : 0;
+            gameSpeed = cfg.baseSpeed + Math.floor(score / 120) * 0.4 + speedBonus;
+            roadOffset = (roadOffset + gameSpeed) % 40;
+
+            if (player.shieldTimer > 0) player.shieldTimer--;
+
+            if (keys.left || touchLeft) player.x -= player.speed;
+            if (keys.right || touchRight) player.x += player.speed;
+
+            if (player.x < road.left) player.x = road.left;
+            if (player.x + player.width > road.right) player.x = road.right - player.width;
+
+            enemySpawnTimer++;
+            let currentDensity = Math.max(40, cfg.trafficDensity - Math.floor(score / 40));
+            if (enemySpawnTimer >= currentDensity) {
+                spawnEnemy();
+                enemySpawnTimer = 0;
+            }
+
+            itemSpawnTimer++;
+            if (itemSpawnTimer >= 150) {
+                spawnItem();
+                itemSpawnTimer = 0;
+            }
+
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let enemy = enemies[i];
+                enemy.y += gameSpeed - enemy.speed;
+
+                if (
+                    player.x < enemy.x + enemy.width &&
+                    player.x + player.width > enemy.x &&
+                    player.y < enemy.y + enemy.height &&
+                    player.y + player.height > enemy.y
+                ) {
+                    if (player.shieldTimer > 0) {
+                        enemies.splice(i, 1);
+                        score += 25;
+                        continue;
+                    } else {
+                        lives--;
+                        enemies.splice(i, 1);
+                        updateUI();
+                        if (lives <= 0) {
+                            gameOver();
+                            return;
+                        }
+                    }
+                }
+
+                if (enemy.y > canvas.height + 120) {
+                    enemies.splice(i, 1);
+                }
+            }
+
+            for (let i = items.length - 1; i >= 0; i--) {
+                let item = items[i];
+                item.y += gameSpeed;
+
+                if (
+                    player.x < item.x + item.width &&
+                    player.x + player.width > item.x &&
+                    player.y < item.y + item.height &&
+                    player.y + player.height > item.y
+                ) {
+                    if (item.type === 'coin') score += 50;
+                    else if (item.type === 'nitro') player.shieldTimer = 180;
+                    items.splice(i, 1);
+                    updateUI();
+                    continue;
+                }
+
+                if (item.y > canvas.height + 50) {
+                    items.splice(i, 1);
+                }
+            }
+        }
+
+        function draw() {
+            ctx.fillStyle = '#22222c';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = '#183018';
+            ctx.fillRect(0, 0, road.left, canvas.height);
+            ctx.fillRect(road.right, 0, canvas.width - road.right, canvas.height);
+
+            ctx.fillStyle = '#32323d';
+            ctx.fillRect(road.left, 0, road.width, canvas.height);
+
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 4;
+            ctx.setLineDash([20, 20]);
+            ctx.lineDashOffset = -roadOffset;
+
+            const laneWidth = road.width / road.lanes;
+            for (let i = 1; i < road.lanes; i++) {
+                ctx.beginPath();
+                ctx.moveTo(road.left + i * laneWidth, 0);
+                ctx.lineTo(road.left + i * laneWidth, canvas.height);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(road.left - 5, 0, 5, canvas.height);
+            ctx.fillRect(road.right, 0, 5, canvas.height);
+
+            items.forEach(item => {
+                ctx.save();
+                if (item.type === 'coin') {
+                    ctx.fillStyle = '#ffd700';
+                    ctx.beginPath();
+                    ctx.arc(item.x + item.width/2, item.y + item.height/2, item.width/2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#b8860b';
+                    ctx.font = 'bold 14px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('¢', item.x + item.width/2, item.y + item.height/2);
+                } else {
+                    ctx.fillStyle = '#00ffff';
+                    ctx.shadowColor = '#00ffff';
+                    ctx.shadowBlur = 10;
+                    ctx.beginPath();
+                    ctx.roundRect(item.x, item.y, item.width, item.height, 6);
+                    ctx.fill();
+                    ctx.fillStyle = '#000';
+                    ctx.font = 'bold 16px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('⚡', item.x + item.width/2, item.y + item.height/2);
+                }
+                ctx.restore();
+            });
+
+            enemies.forEach(enemy => drawCar(enemy.x, enemy.y, enemy.width, enemy.height, enemy.color, false, enemy.isTruck));
+            drawCar(player.x, player.y, player.width, player.height, player.color, true, false);
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
